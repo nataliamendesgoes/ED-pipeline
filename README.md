@@ -4,6 +4,13 @@ Plataforma de dados construída em três etapas (PA1, PA2, PA3) sobre o
 [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)
 e o export de perfis de vendedores `northmart_seller_profiles.json`.
 
+## Grupo
+
+| Nome | Número |
+|---|---|
+| Natália Mendes Goes | a71139 |
+| Rafael Augusto de Souza | a71140 |
+
 ## Setup
 
 Requisitos: Python 3.11+.
