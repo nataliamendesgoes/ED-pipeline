@@ -151,6 +151,7 @@ def main():
     # Parte A: as 3 queries no tamanho real
     duckdb_fact(con, [FACT])
     spark_fact(spark, [FACT])
+    linhas_reais = f"{con.sql('SELECT count(*) FROM fact').fetchone()[0]:,}".replace(",", " ")
     linhas_a = []
     for nome, query in zip(QUERY_NAMES, queries):
         res_d, t_d = medir(correr_duckdb(con, query))
@@ -212,7 +213,7 @@ def main():
         f"{RUNS} execuções depois da 1.ª. Os dois motores leem os mesmos ficheiros Parquet e "
         "devolvem o mesmo resultado em todas as medições.",
         f"Arranque do motor: DuckDB {arranque_duckdb:.0f} ms · Spark {arranque_spark:.1f} s.",
-        "## Parte A — as 3 queries do PA1 no tamanho real (112 650 linhas)",
+        f"## Parte A — as 3 queries do PA1 no tamanho real ({linhas_reais} linhas)",
         tabela(["Query", "DuckDB", "Spark", "Spark / DuckDB", "DuckDB 1.ª execução", "Spark 1.ª execução"],
                linhas_a),
         "## Parte B — a Q1 com a fact 1, 10 e 100 vezes maior",
