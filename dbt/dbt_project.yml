@@ -3,6 +3,7 @@ version: "1.0.0"
 profile: northmart
 
 model-paths: ["models"]
+macro-paths: ["macros"]
 test-paths: ["tests"]
 target-path: "target"
 

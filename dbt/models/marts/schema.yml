@@ -1,0 +1,22 @@
+version: 2
+
+models:
+  - name: dim_customer
+    columns:
+      - name: customer_key
+        tests:
+          - unique
+          - not_null
+      - name: customer_hash
+        tests:
+          - unique
+          - not_null
+  - name: dim_location
+    columns:
+      - name: state
+        tests:
+          - unique
+          - not_null
+      - name: region
+        tests:
+          - not_null

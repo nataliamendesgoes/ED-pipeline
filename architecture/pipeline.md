@@ -57,3 +57,22 @@ flowchart TD
    escrever: dois dias em paralelo fariam falhar o segundo.
 5. **As dimensões não mudam.** São as da PA1 e entram no dbt como `source`; o pipeline
    só alimenta a `fact_sales`.
+
+## PA3 — o que mudou no pipeline
+
+A decisão 5 deixou de valer para duas dimensões. A `dim_customer` e a `dim_location`
+passaram a ser **modelos dbt** em `dbt/models/marts/`, construídos a partir de
+`raw_customers` com os dados pessoais protegidos:
+
+| Dimensão | Antes (PA1 e PA2) | Agora (PA3) |
+|---|---|---|
+| `dim_customer` | `customer_key`, `customer_unique_id` | `customer_key`, `customer_hash` (hash com chave) |
+| `dim_location` | `location_key`, CEP, cidade, estado | `location_key`, `state`, `region` |
+
+A `transform_marts` continua a ser a única tarefa que escreve na `fact_sales`; passou a
+ligar cada venda ao cliente pelo `customer_hash` e à localização pelo estado, através
+do modelo `stg_customers` (*ephemeral*, não cria nada na base). As três tarefas de dbt
+carregam o ficheiro `.env` antes de correr, porque o dbt precisa da chave
+`NORTHMART_HASH_KEY`. `dim_date`, `dim_product` e `dim_seller` continuam a ser as da PA1.
+
+Inventário dos dados pessoais e prazos de retenção: [`data_inventory.md`](data_inventory.md).

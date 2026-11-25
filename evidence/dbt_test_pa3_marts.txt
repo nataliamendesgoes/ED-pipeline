@@ -1,0 +1,37 @@
+# PA3 · Tarefa 2 — testes dbt dos marts protegidos
+# Comando (raiz do repositório, com o ficheiro .env presente):
+#   dbt test --select dim_customer dim_location marts_sem_dados_pessoais --project-dir dbt --profiles-dir dbt --vars "{execution_date: '2018-05-03'}"
+
+03:46:11  Running with dbt=1.12.6
+03:46:11  Registered adapter: duckdb=1.11.1
+03:46:12  Unable to do partial parsing because config vars, config profile, or config target have changed
+03:46:12  Found 5 models, 18 data tests, 5 sources, 512 macros
+03:46:12  
+03:46:12  Concurrency: 1 threads (target='dev')
+03:46:12  
+03:46:13  1 of 8 START test marts_sem_dados_pessoais ..................................... [RUN]
+03:46:13  1 of 8 PASS marts_sem_dados_pessoais ........................................... [PASS in 0.03s]
+03:46:13  2 of 8 START test not_null_dim_customer_customer_hash .......................... [RUN]
+03:46:13  2 of 8 PASS not_null_dim_customer_customer_hash ................................ [PASS in 0.01s]
+03:46:13  3 of 8 START test not_null_dim_customer_customer_key ........................... [RUN]
+03:46:13  3 of 8 PASS not_null_dim_customer_customer_key ................................. [PASS in 0.01s]
+03:46:13  4 of 8 START test not_null_dim_location_region ................................. [RUN]
+03:46:13  4 of 8 PASS not_null_dim_location_region ....................................... [PASS in 0.01s]
+03:46:13  5 of 8 START test not_null_dim_location_state .................................. [RUN]
+03:46:13  5 of 8 PASS not_null_dim_location_state ........................................ [PASS in 0.01s]
+03:46:13  6 of 8 START test unique_dim_customer_customer_hash ............................ [RUN]
+03:46:13  6 of 8 PASS unique_dim_customer_customer_hash .................................. [PASS in 0.02s]
+03:46:13  7 of 8 START test unique_dim_customer_customer_key ............................. [RUN]
+03:46:13  7 of 8 PASS unique_dim_customer_customer_key ................................... [PASS in 0.01s]
+03:46:13  8 of 8 START test unique_dim_location_state .................................... [RUN]
+03:46:13  8 of 8 PASS unique_dim_location_state .......................................... [PASS in 0.01s]
+03:46:13  
+03:46:13  Finished running 8 data tests in 0 hours 0 minutes and 0.20 seconds (0.20s).
+03:46:13  
+03:46:13  Completed successfully
+03:46:13  
+03:46:13  Done. PASS=8 WARN=0 ERROR=0 SKIP=0 NO-OP=0 REUSED=0 TOTAL=8
+
+# Sem a chave (sem .env e sem a variável NORTHMART_HASH_KEY), o dbt recusa correr:
+#   Parsing Error
+#     Env var required but not provided: 'NORTHMART_HASH_KEY'

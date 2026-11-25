@@ -12,6 +12,9 @@ DBT = "~/venvs/pipeline/bin/dbt"
 # Opções do dbt: têm de vir depois do subcomando (dbt run ... / dbt test ...).
 # {{ ds }} = o dia que o Airflow está a processar.
 OPCOES = "--project-dir dbt --profiles-dir dbt --vars '{execution_date: {{ ds }}}'"
+# PA3: o dbt precisa da chave do hash (NORTHMART_HASH_KEY). Está no ficheiro .env,
+# fora do git; este comando carrega-o para o ambiente antes de cada chamada ao dbt.
+ENV = "set -a && . ./.env && set +a"
 
 with DAG(
     dag_id="northmart_pa2",
@@ -29,12 +32,12 @@ with DAG(
         bash_command=f"cd {PROJETO} && {PY} src/load.py {{{{ ds }}}}")
 
     transform_staging = BashOperator(task_id="transform_staging",
-        bash_command=f"cd {PROJETO} && {DBT} run --select stg_orders {OPCOES}")
+        bash_command=f"cd {PROJETO} && {ENV} && {DBT} run --select stg_orders {OPCOES}")
 
     test = BashOperator(task_id="test",
-        bash_command=f"cd {PROJETO} && {DBT} test --select stg_orders {OPCOES}")
+        bash_command=f"cd {PROJETO} && {ENV} && {DBT} test --select stg_orders {OPCOES}")
 
     transform_marts = BashOperator(task_id="transform_marts",
-        bash_command=f"cd {PROJETO} && {DBT} run --select fact_sales {OPCOES}")
+        bash_command=f"cd {PROJETO} && {ENV} && {DBT} run --select fact_sales {OPCOES}")
 
     extract >> load >> transform_staging >> test >> transform_marts

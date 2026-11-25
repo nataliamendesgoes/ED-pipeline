@@ -1,0 +1,21 @@
+# PA3 · Tarefa 3 — apagamento de um cliente em todas as camadas
+# Comando: python src/erase_customer.py <identificador>
+
+Apagamento do cliente 02e9109b…
+Data: 2026-11-25 · customer_id da pessoa: 3 · encomendas: 3
+
+camada                                       antes  depois
+marts · fact_sales                               4       0
+marts · dim_customer                             1       0
+raw · raw_api_orders                             4       0
+raw · raw_order_items                            5       0
+raw · raw_payments                               3       0
+raw · raw_reviews                                3       0
+raw · raw_orders                                 3       0
+raw · raw_customers                              3       0
+ficheiros · data/raw/*.json                      4       0
+ficheiros · curated/fact_sales.csv               5       0
+ficheiros · curated/fact_sales.parquet           5       0
+ficheiros · curated/fact_sales_by_month/         5       0
+
+TOTAL                                           45       0

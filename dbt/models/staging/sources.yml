@@ -1,5 +1,7 @@
 version: 2
 
+# Tabelas que o dbt lê mas não constrói. A dim_customer e a dim_location deixaram
+# de estar aqui na PA3: passaram a ser modelos dbt protegidos (models/marts/).
 sources:
   - name: raw
     schema: main
@@ -9,5 +11,3 @@ sources:
       - name: dim_date
       - name: dim_product
       - name: dim_seller
-      - name: dim_customer
-      - name: dim_location
