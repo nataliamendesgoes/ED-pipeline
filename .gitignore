@@ -12,3 +12,5 @@ dbt/logs/
 dbt/dbt_packages/
 logs/
 dbt/.user.yml
+exploration/tmp/
+spark-warehouse/

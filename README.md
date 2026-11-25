@@ -432,3 +432,355 @@ resto é o arranque do dbt, que nessa tarefa reanalisa o projeto inteiro porque 
 `--vars` mudou de dia. Otimização: juntar os três passos numa só chamada,
 `dbt build --select stg_orders+`, que arranca uma vez e não carrega a fact se um teste
 falhar. Medido à mão: 3,1 s contra 7,8 s.
+
+---
+
+## PA3 — Proteção de dados e exploração de uma ferramenta (Apache Spark)
+
+> Evidências em [`evidence/`](evidence/), recolhidas a 25/11/2026 (macOS, Apple M2 com
+> 8 núcleos e 8 GB, Python 3.12, dbt-core 1.12.6, DuckDB 1.5.6, PySpark 4.3.0, Java 25).
+
+### Visão geral
+
+| Parte | Tarefa | Onde está |
+|---|---|---|
+| A | 1 · Inventário de dados pessoais | [`architecture/data_inventory.md`](architecture/data_inventory.md) |
+| A | 2 · Proteção nos modelos dbt | [`dbt/macros/pseudonymize.sql`](dbt/macros/pseudonymize.sql), [`stg_customers`](dbt/models/staging/stg_customers.sql), [`dim_customer`](dbt/models/marts/dim_customer.sql), [`dim_location`](dbt/models/marts/dim_location.sql), [`fact_sales`](dbt/models/marts/fact_sales.sql) |
+| A | 3 · Apagamento de um cliente | [`src/erase_customer.py`](src/erase_customer.py), [`sql/erase_customer.sql`](sql/erase_customer.sql) |
+| B | 4 · Spark a correr, exemplo e log | [`exploration/spark_example.py`](exploration/spark_example.py), [`exploration/log.md`](exploration/log.md) |
+| B | 5 · Experiência Spark vs DuckDB | [`exploration/spark_vs_duckdb.py`](exploration/spark_vs_duckdb.py) |
+| B | 6 · Avaliação | nesta secção |
+
+O pipeline é o da PA2. O que mudou: a `dim_customer` e a `dim_location` deixaram de ser
+tabelas herdadas da PA1 e passaram a ser **modelos dbt protegidos**, e o dbt precisa de
+uma chave secreta que vive fora do repositório.
+
+### Reprodução
+
+Na raiz do repositório, com os ambientes e a base de dados da PA2 já criados.
+
+**1. Chave do hash (uma vez).** A chave fica no ficheiro `.env`, que está no `.gitignore`.
+
+```bash
+cp .env.example .env
+~/venvs/pipeline/bin/python -c "import secrets; print(secrets.token_hex(32))"   # colar no .env
+```
+
+**2. Dimensões protegidas** (uma vez, e de novo se a chave mudar):
+
+```bash
+set -a && . ./.env && set +a      # carrega a chave para o ambiente
+~/venvs/pipeline/bin/dbt run --select dim_customer dim_location --project-dir dbt --profiles-dir dbt --vars "{execution_date: '2018-05-01'}"
+```
+
+**3. Reprocessar os 14 dias** com a API e o Airflow a correr, como na PA2. A DAG carrega
+o `.env` antes de cada chamada ao dbt.
+
+```bash
+airflow backfill create --dag-id northmart_pa2 --from-date 2018-05-01 --to-date 2018-05-14 --reprocess-behavior completed --max-active-runs 1
+```
+
+**4. Verificar a proteção** (com nenhuma tarefa a correr):
+
+```bash
+~/venvs/pipeline/bin/python src/run_sql.py sql/pa3_protection.sql northmart_pa2.duckdb
+~/venvs/pipeline/bin/dbt test --select dim_customer dim_location marts_sem_dados_pessoais --project-dir dbt --profiles-dir dbt --vars "{execution_date: '2018-05-03'}"
+```
+
+**5. Apagar um cliente:**
+
+```bash
+~/venvs/pipeline/bin/python src/erase_customer.py <identificador> --dry-run   # só mostra o que seria apagado
+~/venvs/pipeline/bin/python src/erase_customer.py <identificador>             # apaga e grava a evidência
+```
+
+**6. Spark** (precisa de um Java 17, 21 ou 25 instalado):
+
+```bash
+~/venvs/pipeline/bin/pip install -r exploration/requirements.txt
+~/venvs/pipeline/bin/python src/run_sql.py exploration/export_dim_product.sql northmart_pa2.duckdb
+~/venvs/pipeline/bin/python exploration/spark_example.py > evidence/spark_example.txt
+~/venvs/pipeline/bin/python exploration/spark_vs_duckdb.py
+```
+
+### Parte A — Proteção de dados
+
+#### Tarefa 1 — Inventário de dados pessoais
+
+A tabela completa está em [`architecture/data_inventory.md`](architecture/data_inventory.md):
+todos os campos das encomendas em bruto (API e Olist), dos clientes e dos perfis de
+vendedores, cada um classificado como **identificador**, **quase-identificador** ou
+**não pessoal**, com a finalidade e o prazo de retenção do que guardamos.
+
+Resumo do que chega aos marts:
+
+| Dado na origem | Classificação | Nos marts |
+|---|---|---|
+| `customer_id`, `customer_unique_id` | identificador | só o `customer_hash` (hash com chave) |
+| CEP e cidade do cliente | quase-identificador | não entram |
+| estado do cliente | quase-identificador | `state` e `region` na `dim_location` |
+| data e hora da compra | quase-identificador | só o dia (`date_key`) |
+| email e telefone do vendedor | identificador | não entram (já excluídos na PA1) |
+| título e texto das reviews | texto livre | não entram |
+
+Retenção por camada: `data/raw/` 90 dias, tabelas `raw_*` 13 meses, marts 5 anos e o
+`customer_hash` 24 meses depois da última compra.
+
+#### Tarefa 2 — Proteção no pipeline
+
+**Identificador do cliente: hash com chave.** A macro
+[`pseudonymize`](dbt/macros/pseudonymize.sql) calcula
+`sha256(chave || '|' || customer_unique_id)`. A chave é lida da variável de ambiente
+`NORTHMART_HASH_KEY` com `env_var()`; sem ela o dbt recusa correr
+(`Env var required but not provided`). O modelo
+[`stg_customers`](dbt/models/staging/stg_customers.sql) aplica a macro e é *ephemeral*:
+não cria nada na base de dados, por isso a ligação entre identificador e hash não fica
+guardada. A [`dim_customer`](dbt/models/marts/dim_customer.sql) fica só com
+`customer_key` e `customer_hash`: 96 096 linhas, uma por pessoa.
+
+**Localização: generalizada.** A [`dim_location`](dbt/models/marts/dim_location.sql)
+passou de CEP, cidade e estado para `state` e `region`: 27 linhas. A escolha foi medida
+em `raw_customers`:
+
+| Nível | Grupos | Grupo mais pequeno | Grupos com 1 só pessoa |
+|---|---:|---:|---:|
+| CEP + cidade + estado | 15 034 | 1 | 3 136 |
+| cidade + estado | 4 310 | 1 | 1 295 |
+| estado | 27 | 45 | 0 |
+
+**Texto livre: nunca entra.** Nenhum modelo lê `raw_reviews`. O teste
+[`marts_sem_dados_pessoais`](dbt/tests/marts_sem_dados_pessoais.sql) falha se alguma
+coluna com nome de identificador, CEP, cidade, contacto ou comentário aparecer na
+`fact_sales`, na `dim_customer` ou na `dim_location`.
+
+Evidência: [`evidence/pa3_protection.txt`](evidence/pa3_protection.txt) e
+[`evidence/dbt_test_pa3_marts.txt`](evidence/dbt_test_pa3_marts.txt) (`PASS=8`). Depois
+de reprocessar os 14 dias a fact ficou como na PA2: 4 059 linhas, com o dia 2018-05-09
+a falhar nos testes. A análise continua possível: receita por região e 22 clientes que
+voltaram a comprar em 3 500, sem saber quem são.
+
+**Porque é que o resultado é pseudonimizado e não anonimizado.** Anonimizar é tornar
+impossível voltar à pessoa, para qualquer um e para sempre; dados assim deixam de ser
+dados pessoais. Os nossos marts não chegam lá, por quatro razões:
+
+1. **O hash é reversível para quem tem a chave.** Com a chave e um
+   `customer_unique_id` conhecido, recalcula-se o hash e encontra-se a pessoa. É assim
+   que o próprio apagamento da Tarefa 3 localiza a linha na `dim_customer`.
+2. **A tabela de origem continua a existir.** `raw_customers` guarda os identificadores
+   em claro; quem tiver acesso à camada raw e à chave refaz a ligação toda.
+3. **O pseudónimo é estável.** A mesma pessoa tem sempre o mesmo `customer_hash`, por
+   isso todas as suas compras continuam ligadas entre si. É o que permite contar
+   clientes que voltam, e é também o que permite seguir o histórico de uma pessoa.
+4. **Os quase-identificadores que ficam ainda isolam pessoas.** Nas vendas carregadas
+   pelo pipeline, o estado menos frequente tem 1 só cliente (por região, o grupo mais
+   pequeno tem 56). Quem souber que alguém desse estado comprou num certo dia encontra
+   as linhas dessa pessoa. O `order_id` também se mantém, e liga à pessoa através do
+   sistema de origem.
+
+Por isso os marts continuam a ser **dados pessoais** para o RGPD: aplicam-se os prazos
+de retenção, o controlo de acessos e o direito ao apagamento. O que a pseudonimização
+dá é redução de risco: quem consulta os marts sem a chave e sem a camada raw não vê
+quem é o cliente. Mudar a chave obriga a reconstruir a `dim_customer` e a reprocessar a
+fact, porque a `customer_key` é atribuída pela ordem do hash.
+
+#### Tarefa 3 — Apagamento
+
+`python src/erase_customer.py <identificador>` aceita o `customer_unique_id` (a pessoa)
+ou um `customer_id` (uma encomenda dela) e trata todas as camadas:
+
+1. **Identifica** ([`sql/erase_customer.sql`](sql/erase_customer.sql)): a pessoa, todos
+   os seus `customer_id` (a origem cria um por encomenda) e todas as suas encomendas,
+   nas duas fontes (`raw_orders` e `raw_api_orders`).
+2. **Conta** as linhas dessa pessoa em cada camada (o "antes").
+3. **Apaga as tabelas** numa só transação, tudo ou nada: `fact_sales`, `dim_customer`
+   (a linha é encontrada recalculando o hash com a chave), `raw_api_orders`,
+   `raw_order_items`, `raw_payments`, `raw_reviews`, `raw_orders` e `raw_customers`.
+4. **Reescreve os ficheiros** sem as linhas da pessoa: os JSON de `data/raw/` e as
+   exportações de `data/curated/` (CSV, Parquet e Parquet particionado).
+5. **Conta de novo** (o "depois") e grava `evidence/erasure_<8 caracteres>.txt`. O
+   identificador aparece cortado: a evidência não pode voltar a guardar o dado apagado.
+
+Se o cliente não existir, o script termina com "não encontrado: nada foi alterado", o
+que também acontece numa segunda execução para o mesmo cliente.
+
+**Evidência** ([`evidence/erasure_02e9109b.txt`](evidence/erasure_02e9109b.txt)). O pedido
+foi executado a 25/11/2026 para um cliente escolhido por nós, que existe em todas as
+camadas: 3 `customer_id` e 3 encomendas, uma de 2017 e duas nos 14 dias da API.
+
+| Camada | Antes | Depois |
+|---|---:|---:|
+| marts · `fact_sales` | 4 | 0 |
+| marts · `dim_customer` | 1 | 0 |
+| raw · `raw_api_orders` | 4 | 0 |
+| raw · `raw_order_items` | 5 | 0 |
+| raw · `raw_payments` | 3 | 0 |
+| raw · `raw_reviews` | 3 | 0 |
+| raw · `raw_orders` | 3 | 0 |
+| raw · `raw_customers` | 3 | 0 |
+| ficheiros · `data/raw/*.json` | 4 | 0 |
+| ficheiros · `curated/fact_sales.csv` | 5 | 0 |
+| ficheiros · `curated/fact_sales.parquet` | 5 | 0 |
+| ficheiros · `curated/fact_sales_by_month/` | 5 | 0 |
+| **Total** | **45** | **0** |
+
+Conferido à parte, o total de cada camada desceu exatamente o número de linhas do cliente:
+
+| Total de linhas | Antes | Depois |
+|---|---:|---:|
+| `fact_sales` | 4 059 | 4 055 |
+| `dim_customer` | 96 096 | 96 095 |
+| `raw_api_orders` e itens nos JSON | 4 471 | 4 467 |
+| `raw_order_items` e cada exportação de `data/curated/` | 112 650 | 112 645 |
+| `raw_orders` e `raw_customers` | 99 441 | 99 438 |
+
+Os esquemas dos ficheiros ficaram iguais, a fact continua sem chaves a `NULL`, e os três
+formatos exportados continuam a dar o mesmo resultado. Só foram reescritos os ficheiros
+que tinham linhas do cliente: o CSV, o Parquet e duas das 24 partições mensais. Uma
+segunda execução para o mesmo cliente responde "não encontrado". O procedimento tinha
+sido ensaiado antes numa cópia isolada da base e das pastas de dados.
+
+As evidências das Tarefas 2, 4 e 5 foram recolhidas **antes** deste apagamento, por isso
+mostram os totais anteriores: 112 650 linhas na fact exportada e 22 clientes que
+voltaram a comprar em 3 500. Agora são 112 645 linhas, e 21 em 3 499.
+
+**O que o apagamento não alcança** (limitações conhecidas):
+
+- `data/source/` são os ficheiros de origem, que o enunciado manda nunca editar. Se a
+  base for reconstruída a partir deles, o cliente volta: o pedido tem de ser tratado
+  também no sistema de origem.
+- A API de origem continua a servir as encomendas do cliente. Reprocessar os dias
+  2018-05-13 ou 2018-05-14 voltaria a pô-las na camada raw; como o cliente já não existe
+  em `raw_customers`, o teste `relationships` falharia (3 itens e 1 item) e a fact não
+  seria atualizada nesses dias.
+- O histórico do git guarda versões antigas dos ficheiros de `data/curated/`.
+- O DuckDB marca as linhas como apagadas e só liberta o espaço mais tarde. O script
+  faz `CHECKPOINT`; para garantir a remoção física seria preciso reescrever o ficheiro
+  da base.
+- Cópias de segurança e ficheiros já entregues a terceiros ficam fora do script.
+
+### Parte B — Exploração do Apache Spark
+
+#### Tarefa 4 — Spark a correr e exemplo mínimo
+
+O Spark corre em **modo local** (`local[*]`): tudo dentro de um processo Java neste
+computador, com uma thread por núcleo. Instala-se com `pip install pyspark` e precisa
+de um Java instalado.
+
+O exemplo [`exploration/spark_example.py`](exploration/spark_example.py) lê a
+`fact_sales` e a `dim_product` em Parquet, calcula a receita por mês com a API de
+DataFrames e as 5 categorias com mais receita com Spark SQL, mostra o plano de execução
+e confirma no DuckDB que o resultado é o mesmo. Output em
+[`evidence/spark_example.txt`](evidence/spark_example.txt): 112 650 linhas lidas,
+24 meses, receita total de 13 591 643,70 nos dois motores.
+
+O log do que foi tentado, do que falhou e de como se resolveu está em
+[`exploration/log.md`](exploration/log.md). Os três problemas principais:
+
+| O que falhou | Como se resolveu |
+|---|---|
+| O Spark não lê o ficheiro `.duckdb` (`No suitable driver`) | exportar a `dim_product` para Parquet, o formato que os dois motores leem |
+| `date_key // 100` dá erro de sintaxe no Spark SQL | no Spark a divisão inteira é `div` |
+| Os tempos do Spark oscilam muito de execução para execução | 30 execuções por medição em vez de 5, com mediana, mínimo e máximo |
+
+#### Tarefa 5 — Experiência
+
+**Pergunta:** com os dados da NorthMart, a mesma agregação é mais rápida em Spark ou em
+DuckDB, e porquê?
+
+**Método** ([`exploration/spark_vs_duckdb.py`](exploration/spark_vs_duckdb.py)), o do
+benchmark da PA1: os dois motores leem os mesmos ficheiros Parquet; as queries são as de
+[`sql/benchmark_queries.sql`](sql/benchmark_queries.sql), com o mesmo texto nos dois; a
+1.ª execução é guardada à parte e seguem-se 30 execuções cronometradas, das quais se
+reporta a mediana; confirma-se que os dois motores devolvem o mesmo resultado.
+
+**Resposta: o DuckDB, em todas as medições.** Tempos em milissegundos
+([`evidence/spark_vs_duckdb.md`](evidence/spark_vs_duckdb.md)):
+
+Arranque do motor: DuckDB 6 ms, Spark 4,5 s.
+
+*Parte A — as 3 queries da PA1 no tamanho real (112 650 linhas, 5 MB)*
+
+| Query | DuckDB | Spark | Spark / DuckDB | DuckDB 1.ª execução | Spark 1.ª execução |
+|---|---:|---:|---:|---:|---:|
+| Q1 receita por mês | 2,1 | 86,1 | 41x | 3,4 | 1 063,5 |
+| Q2 um mês (2018-05) | 0,9 | 36,7 | 41x | 2,8 | 102,2 |
+| Q3 top 5 categorias | 5,8 | 125,8 | 22x | 10,7 | 275,2 |
+
+*Parte B — a Q1 com a fact 1, 10 e 100 vezes maior*
+
+| Tamanho | Linhas | Parquet (MB) | DuckDB | Spark | Spark / DuckDB |
+|---|---:|---:|---:|---:|---:|
+| x1 | 112 650 | 5 | 2,0 | 73,1 | 37x |
+| x10 | 1 126 500 | 48 | 4,6 | 98,8 | 21x |
+| x100 | 11 265 000 | 483 | 27,2 | 156,0 | 6x |
+
+*Parte C — a Q1 no tamanho real com o Spark afinado (DuckDB: 1,9 ms)*
+
+| Configuração do Spark | Mediana | Spark / DuckDB |
+|---|---:|---:|
+| 8 núcleos, 200 partições de shuffle (por omissão) | 55,4 | 29x |
+| 8 núcleos, 1 partição de shuffle | 38,4 | 20x |
+| 1 núcleo, 200 partições de shuffle | 54,7 | 29x |
+| 1 núcleo, 1 partição de shuffle | 36,2 | 19x |
+
+**Porquê:**
+
+1. **O Spark paga um custo fixo em cada query.** Foi desenhado para repartir trabalho
+   por várias máquinas: planeia, divide em jobs e tarefas e troca dados entre partições
+   (*shuffle*). Na Q1 são 4 jobs para ler 5 MB. Esse custo paga-se com muitos ou poucos
+   dados: com 100 vezes mais linhas o tempo do DuckDB subiu 14 vezes e o do Spark só 2.
+2. **Não há nada para distribuir.** 5 MB são 2 partições. Com 1 núcleo ou com 8 a Q1
+   demora o mesmo (54,7 e 55,4 ms).
+3. **As configurações por omissão são para dados grandes.** Com 1 partição de shuffle
+   em vez de 200, a Q1 desce cerca de 30 %. Mesmo afinado, o Spark fica 19 a 20 vezes
+   mais lento.
+4. **O custo por linha também é maior.** De x10 para x100 são mais 10 milhões de
+   linhas: o DuckDB gastou mais 23 ms e o Spark mais 57 ms. A diferença encolhe de 37x
+   para 6x porque o custo fixo se dilui, não porque o Spark seja mais rápido por linha.
+   Numa só máquina não chegámos a nenhum tamanho em que ele ganhe.
+5. **A frio é pior.** Num pipeline diário cada query corre uma vez. Contando o arranque
+   e a 1.ª execução da Q1, são cerca de 5,6 s no Spark contra 0,01 s no DuckDB.
+
+**Limites da experiência:** uma só máquina e só o modo local, por isso não medimos
+aquilo para que o Spark serve, que é usar várias máquinas; os dados maiores são cópias
+da fact; os tempos do Spark oscilam (a Q1 no tamanho real foi medida três vezes ao longo
+do script e deu 86, 73 e 55 ms), mas a ordem de grandeza não muda.
+
+#### Tarefa 6 — Avaliação
+
+**Para que serve.** O Apache Spark é um motor de processamento distribuído: divide os
+dados em partições e reparte o trabalho por vários computadores, com tolerância a
+falhas. Serve quando os dados não cabem numa só máquina ou quando o mesmo motor tem de
+fazer batch, streaming e machine learning.
+
+**Quando não usar.** Com dados que cabem na memória de um portátil, como os nossos. A
+NorthMart tem 112 650 itens em 5 MB de Parquet: o DuckDB respondeu em 1 a 6 ms e o
+Spark em 37 a 126 ms, 22 a 41 vezes mais lento, e demorou 4,5 s só a arrancar. Com 100
+vezes mais dados continuou 6 vezes mais lento. Também não serve para consultas
+interativas rápidas nem como base de dados transacional.
+
+**O que custa em complexidade.** Uma JVM com uma versão de Java compatível, um pacote
+de 456 MB e conceitos novos para a equipa: driver e executores, partições, shuffle,
+avaliação preguiçosa e leitura de planos. As configurações por omissão estão pensadas
+para dados grandes e têm de ser afinadas. O dialeto SQL difere do DuckDB, e o Spark não
+lê a nossa base sem um driver extra. Em produção acresce um cluster para gerir,
+monitorizar e pagar.
+
+**A NorthMart deve adotar agora?** Não. O pipeline atual, com DuckDB, dbt e Airflow,
+processa um dia em segundos e está muito longe do limite de uma máquina. O Spark traria
+custo e complexidade sem nenhum ganho medido. A decisão deve ser revista se o volume
+crescer várias ordens de grandeza, se os dados deixarem de caber numa máquina ou se
+surgir processamento em streaming. Como os dados já estão em Parquet, essa mudança não
+obrigaria a migrar ficheiros: o Spark leu os nossos sem alterações.
+
+### Limitações conhecidas da PA3
+
+- A chave aparece em claro nas pastas `dbt/target/` e `dbt/logs/`, porque o dbt escreve
+  lá o SQL compilado. Estão no `.gitignore` e não devem ser entregues nem partilhadas.
+- O hash é `sha256(chave || '|' || identificador)` e não um HMAC, porque o DuckDB 1.5.6
+  não tem essa função. Não vemos um ataque prático para este uso, mas um HMAC seria a
+  construção de referência.
+- Ao nível do estado continua a haver grupos de 1 cliente nas vendas carregadas; a
+  região é o nível seguro para publicar resultados.
+- A `customer_key` vem de `row_number()`: reconstruir a `dim_customer`, por exemplo
+  depois de mudar a chave, desloca as chaves, e a fact tem de ser reprocessada a seguir.

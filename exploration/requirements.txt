@@ -1,0 +1,3 @@
+# PA3 · Parte B — Apache Spark (instalar no mesmo ambiente do requirements.txt)
+# Precisa de um Java instalado (17, 21 ou 25).
+pyspark==4.3.0

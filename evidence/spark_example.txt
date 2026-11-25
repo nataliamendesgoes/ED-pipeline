@@ -1,0 +1,60 @@
+
+=== 1. Arranque ===
+Spark 4.3.0 · modo local[*] · 8 núcleos · arranque em 4.2 s
+
+=== 2. Dados lidos ===
+fact_sales:   112650 linhas · 10 colunas · 2 partições
+dim_product:   32951 linhas · 8 colunas · 1 partições
+root
+ |-- order_id: string (nullable = true)
+ |-- order_item_id: long (nullable = true)
+ |-- date_key: integer (nullable = true)
+ |-- product_key: long (nullable = true)
+ |-- seller_key: long (nullable = true)
+ |-- customer_key: long (nullable = true)
+ |-- location_key: long (nullable = true)
+ |-- order_status: string (nullable = true)
+ |-- price: double (nullable = true)
+ |-- freight_value: double (nullable = true)
+
+
+=== 3. Receita por mês: o cálculo descrito, ainda sem correr ===
+DataFrame[year_month: int, receita: double, itens: bigint]
+== Physical Plan ==
+AdaptiveSparkPlan isFinalPlan=false
++- Sort [year_month#45 ASC NULLS FIRST], true, 0
+   +- Exchange rangepartitioning(year_month#45 ASC NULLS FIRST, 200), ENSURE_REQUIREMENTS, [plan_id=106]
+      +- HashAggregate(keys=[year_month#45], functions=[sum(price#8), count(1)])
+         +- Exchange hashpartitioning(year_month#45, 200), ENSURE_REQUIREMENTS, [plan_id=103]
+            +- HashAggregate(keys=[year_month#45], functions=[partial_sum(price#8), partial_count(1)])
+               +- Project [price#8, cast(FLOOR((cast(date_key#2 as double) / 100.0)) as int) AS year_month#45]
+                  +- FileScan parquet [date_key#2,price#8] Batched: true, DataFilters: [], Format: Parquet, Location: InMemoryFileIndex(1 paths)[file:/Users/rafaelaugustodesouza/ED-pipeline/data/curated/fact_sales.p..., PartitionFilters: [], PushedFilters: [], ReadSchema: struct<date_key:int,price:double>
+
+
+
+=== 4. Receita por mês: resultado ===
+collect() demorou 642 ms e o Spark dividiu o trabalho em 4 jobs
+24 meses · primeiros e últimos:
+  201609        267.36       6 itens
+  201610      49507.66     363 itens
+  201612         10.90       1 itens
+  201807     895507.22    7092 itens
+  201808     854686.33    7248 itens
+  201809        145.00       1 itens
+
+=== 5. Top 5 categorias (Spark SQL com join) ===
++---------------------+----------+
+|category_en          |receita   |
++---------------------+----------+
+|health_beauty        |1258681.34|
+|watches_gifts        |1205005.68|
+|bed_bath_table       |1036988.68|
+|sports_leisure       |988048.97 |
+|computers_accessories|911954.32 |
++---------------------+----------+
+
+
+=== 6. Conferência com o DuckDB ===
+receita por mês igual nos dois motores:   True
+top 5 categorias igual nos dois motores:  True
+receita total: Spark 13591643.70 · DuckDB 13591643.70

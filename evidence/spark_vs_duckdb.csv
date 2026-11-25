@@ -1,0 +1,18 @@
+parte,cenario,motor,primeira_ms,mediana_ms,min_ms,max_ms
+A,Q1 receita por mês,DuckDB,3.4,2.1,2.0,2.5
+A,Q1 receita por mês,Spark,1063.5,86.1,66.9,124.9
+A,Q2 um mês (2018-05),DuckDB,2.8,0.9,0.9,1.2
+A,Q2 um mês (2018-05),Spark,102.2,36.7,31.6,55.2
+A,Q3 top 5 categorias,DuckDB,10.7,5.8,5.3,6.9
+A,Q3 top 5 categorias,Spark,275.2,125.8,95.9,168.7
+B,Q1 x1,DuckDB,4.5,2.0,1.8,3.3
+B,Q1 x1,Spark,132.2,73.1,56.2,151.2
+B,Q1 x10,DuckDB,9.4,4.6,3.7,10.1
+B,Q1 x10,Spark,130.9,98.8,82.0,157.8
+B,Q1 x100,DuckDB,54.8,27.2,25.5,29.2
+B,Q1 x100,Spark,139.1,156.0,134.4,209.5
+C,Q1,DuckDB,7.8,1.9,1.8,3.2
+C,Q1,Spark local[*] · 200 partições de shuffle,116.1,55.4,51.9,107.2
+C,Q1,Spark local[*] · 1 partição de shuffle,39.2,38.4,33.2,80.2
+C,Q1,Spark local[1] · 200 partições de shuffle,126.4,54.7,49.0,96.5
+C,Q1,Spark local[1] · 1 partição de shuffle,39.0,36.2,32.1,69.0
