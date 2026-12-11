@@ -612,7 +612,11 @@ que também acontece numa segunda execução para o mesmo cliente.
 
 **Evidência** ([`evidence/erasure_02e9109b.txt`](evidence/erasure_02e9109b.txt)). O pedido
 foi executado a 25/11/2026 para um cliente escolhido por nós, que existe em todas as
-camadas: 3 `customer_id` e 3 encomendas, uma de 2017 e duas nos 14 dias da API.
+camadas: 3 `customer_id` e 3 encomendas, uma de 2017 e duas nos 14 dias da API. O
+identificador do cliente que pediu o apagamento não chegou a ser fornecido, por isso
+escolhemos um cliente que aparece em todas as camadas (marts, tabelas raw, JSON de
+`data/raw/` e as três exportações de `data/curated/`), para o procedimento ser posto à
+prova em cada uma delas. O script aceita qualquer outro identificador sem alterações.
 
 | Camada | Antes | Depois |
 |---|---:|---:|

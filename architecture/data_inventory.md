@@ -49,7 +49,19 @@ de que forma. A finalidade e a retenção são indicadas para o que guardamos.
 | `order_delivered_customer_date` | quase-identificador | não | — | camada raw |
 | `order_estimated_delivery_date` | quase-identificador | não | — | camada raw |
 
-## 3. Clientes (`raw_customers`)
+## 3. Itens de encomenda em bruto — Olist (`raw_order_items`)
+
+| Campo | Classificação | Marts | Finalidade | Retenção |
+|---|---|---|---|---|
+| `order_id` | quase-identificador | sim (PA1) | grão da fact; liga ao cliente só através de `raw_orders` | 5 anos |
+| `order_item_id` | não pessoal | sim | grão da fact | 5 anos |
+| `product_id` | não pessoal | trocado por `product_key` | análise por produto | 5 anos |
+| `seller_id` | identificador (do vendedor) | trocado por `seller_key` | análise por vendedor | 5 anos |
+| `shipping_limit_date` | quase-identificador | não | — | camada raw |
+| `price` | não pessoal | sim | receita | 5 anos |
+| `freight_value` | não pessoal | sim | custo de envio | 5 anos |
+
+## 4. Clientes (`raw_customers`)
 
 | Campo | Classificação | Marts | Finalidade | Retenção |
 |---|---|---|---|---|
@@ -63,7 +75,7 @@ Porquê só o estado: ao nível do CEP há 15 034 grupos e 3 136 têm uma única
 nível da cidade, 1 295 dos 4 310 grupos têm uma única pessoa; ao nível do estado são 27
 grupos e o mais pequeno (RR) tem 45 pessoas.
 
-## 4. Perfis de vendedores (`raw_seller_profiles`, JSON)
+## 5. Perfis de vendedores (`raw_seller_profiles`, JSON)
 
 Os vendedores são empresas, mas muitos são pessoas em nome individual, por isso os
 contactos são tratados como dados pessoais.
@@ -79,7 +91,7 @@ contactos são tratados como dados pessoais.
 | `shipping.carriers` | não pessoal | não | — | camada raw |
 | `shipping.handling_days` | não pessoal | sim | prazo de preparação | 5 anos |
 
-## 5. Texto livre (`raw_reviews`)
+## 6. Texto livre (`raw_reviews`)
 
 | Campo | Classificação | Marts | Nota |
 |---|---|---|---|
